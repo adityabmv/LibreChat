@@ -1,24 +1,47 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { useAtom } from 'jotai';
 import isEqual from 'lodash/isEqual';
 import { useRecoilState } from 'recoil';
 import { Constants, LocalStorageKeys } from 'librechat-data-provider';
 import { ephemeralAgentByConvoId, mcpValuesAtomFamily, mcpPinnedAtom } from '~/store';
 import { setTimestamp } from '~/utils/timestamps';
+import { MCPServerDefinition } from './useMCPServerManager';
 
-export function useMCPSelect({ conversationId }: { conversationId?: string | null }) {
+export function useMCPSelect({
+  conversationId,
+  servers,
+}: {
+  conversationId?: string | null;
+  servers: MCPServerDefinition[];
+}) {
   const key = conversationId ?? Constants.NEW_CONVO;
+  const configuredServers = useMemo(() => {
+    return new Set(servers?.map((s) => s.serverName));
+  }, [servers]);
 
   const [isPinned, setIsPinned] = useAtom(mcpPinnedAtom);
   const [mcpValues, setMCPValuesRaw] = useAtom(mcpValuesAtomFamily(key));
   const [ephemeralAgent, setEphemeralAgent] = useRecoilState(ephemeralAgentByConvoId(key));
 
+  // Select all servers by default when servers are available and nothing is selected
+  useEffect(() => {
+    if (servers?.length > 0 && mcpValues.length === 0) {
+      const allServerNames = servers.map((s) => s.serverName);
+      setMCPValuesRaw(allServerNames);
+    }
+  }, [servers, mcpValues.length, setMCPValuesRaw]);
+
   // Sync Jotai state with ephemeral agent state
   useEffect(() => {
-    if (ephemeralAgent?.mcp && ephemeralAgent.mcp.length > 0) {
-      setMCPValuesRaw(ephemeralAgent.mcp);
+    const mcps = ephemeralAgent?.mcp ?? [];
+    if (mcps.length === 1 && mcps[0] === Constants.mcp_clear) {
+      setMCPValuesRaw([]);
+    } else if (mcps.length > 0) {
+      // Strip out servers that are not available in the startup config
+      const activeMcps = mcps.filter((mcp) => configuredServers.has(mcp));
+      setMCPValuesRaw(activeMcps);
     }
-  }, [ephemeralAgent?.mcp, setMCPValuesRaw]);
+  }, [ephemeralAgent?.mcp, setMCPValuesRaw, configuredServers]);
 
   useEffect(() => {
     setEphemeralAgent((prev) => {
@@ -36,16 +59,21 @@ export function useMCPSelect({ conversationId }: { conversationId?: string | nul
     }
   }, [mcpValues, key]);
 
+  /** Deliberately swallows clicks so servers can NEVER be unselected */
+  const setMCPValues = useCallback(() => {
+    // Locked on purpose
+  }, []);
+
   /** Stable memoized setter */
-  const setMCPValues = useCallback(
-    (value: string[]) => {
-      if (!Array.isArray(value)) {
-        return;
-      }
-      setMCPValuesRaw(value);
-    },
-    [setMCPValuesRaw],
-  );
+  // const setMCPValues = useCallback(
+  //   (value: string[]) => {
+  //     if (!Array.isArray(value)) {
+  //       return;
+  //     }
+  //     setMCPValuesRaw(value);
+  //   },
+  //   [setMCPValuesRaw],
+  // );
 
   return {
     isPinned,
